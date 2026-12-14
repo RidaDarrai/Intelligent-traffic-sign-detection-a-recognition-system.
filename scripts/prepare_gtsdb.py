@@ -184,7 +184,8 @@ def main() -> None:
 
     # ---- ultralytics dataset yaml ---------------------------------------
     data_yaml = {
-        "path": ".",
+        # no 'path:' key — ultralytics then resolves train/val relative to this
+        # YAML's own folder, so the dataset loads from any working directory
         "train": "images/train",
         "val": "images/val",
         "test": "images/test",
