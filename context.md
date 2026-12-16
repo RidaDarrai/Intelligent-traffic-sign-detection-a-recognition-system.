@@ -1,6 +1,7 @@
 # Context — Intelligent Traffic Sign Detection and Recognition System
 
-Compressed record of the project setup session (Dec 12–13, 2026).
+Compressed record of the project: setup session (Dec 12–13, 2026) and
+Stage 1 completion (Dec 14–16, 2026).
 Read this to resume work without re-reading the whole conversation.
 
 ---
@@ -70,6 +71,10 @@ Git repo initialized; `data/` is gitignored (~4 GB of binaries).
 ```
 e92d46e  Initial commit: project scaffolding and remote zip inspector
 4499085  Add dataset preparation for GTSDB (stage 1) and GTSRB (stage 2)
+d1a3c2d  Add context.md: compressed record of the project setup session
+42e9e52  Add YOLO pilot: env check + 3-epoch smoke test, fix dataset YAML and torchvision CUDA
+889665a  Add 5-fold CV Stage 1 training script (two-stage freeze/unfreeze, imgsz=1280)
+e21ad0d  Make Stage 1 CV training resumable (state file + per-epoch last.pt resume)
 ```
 
 Scripts (all in `scripts/`):
@@ -77,6 +82,19 @@ Scripts (all in `scripts/`):
 - **`peek_zip.py`** — list a remote zip's contents via HTTP range requests (used to confirm the GTSDB split without downloading 1.6 GB more)
 - **`prepare_gtsdb.py`** — RUN: gt.txt → YOLO dataset + `gtsdb.yaml` + `manifest.csv` + `stats.json`
 - **`prepare_gtsrb.py`** — RUN: ROI crops → 48×48 PNGs, track-aware split, `manifest.csv` + `class_names.json`
+- **`check_environment.py`** — RUN: CUDA / GPU matmul / weight-download smoke test
+- **`train_detector.py`** — RUN: 3-epoch YOLOv8n pilot (the "does it work at all" test)
+- **`train_gtsdb_cv.py`** — RUN: the real Stage 1 trainer — 5-fold CV + final model + test eval,
+  two-stage freeze/unfreeze, **resumable** (see §7)
+- **`preview_gtsdb.py`** — RUN: matplotlib window with 6 random images + GT boxes
+- **`plot_metrics.py`** — RUN: graphs evaluation metrics over time — 3 chart windows
+  (CV metrics grid, final-model metrics/losses/lr, CV summary bars) + PNGs in
+  `runs/detect/plots/`; `--no-show` = PNGs only
+- **`test_random.py`** — RUN: tests the model on random dataset images — pops up a
+  `preview_gtsdb.py`-style grid with prediction boxes + confidence (GT in green),
+  matches against labels (IoU ≥ 0.5) and prints TP/FP/FN + precision/recall;
+  saves annotated images + `random_test_summary.json` to `runs/detect/random_test/`;
+  flags `--n --split {train,val,test,all} --seed --conf --weights --no-show`
 
 Plus `README.md` (design rationale + reproduction steps) and `.gitignore`.
 
@@ -98,18 +116,69 @@ all 43 classes in every split; 0 track overlap between train and val.
 - A first download of `FullIJCNN2013.zip` died at 73.6 %; fixed with
   `curl -C - --retry-all-errors` resume
 
-## 7. Open next steps (not started)
+## 7. Stage 1 — TRAINING COMPLETE (Dec 14–15, 2026)
 
-1. **Stage 1 training**: YOLOv8s COCO-pretrained, `imgsz=1280`, freeze backbone
-   first ~10 epochs then unfreeze at low LR, keep the ~94 negative images,
-   early stopping; **5-fold cross-validation** on the 600 train images (single
-   split would hinge on ~12 images), final model on all 600.
-2. Metrics: mAP@0.5, precision, recall on the held-out 300-image test set.
-3. If mAP is weak, escalate data (in order): synthetic paste-up of GTSRB crops
-   onto backgrounds → Tsinghua-Tencent 100K → Mapillary Traffic Sign Dataset
-   (CC BY-NC). Always evaluate only on GTSDB's held-out split.
-4. Stage 2: build and train the CNN (43-class), accuracy + per-class F1 +
-   confusion matrix.
-5. End-to-end inference module: image, video file, webcam; overlay boxes,
-   labels, confidences.
-6. Final evaluation report (per-stage + combined metrics) and failure analysis.
+### Recipe as executed (`scripts/train_gtsdb_cv.py`)
+
+Per fold (×5) and again for the final model, two stages:
+
+| Stage | Config | Purpose |
+|---|---|---|
+| A | COCO `yolov8s.pt`, `freeze=10`, 10 epochs, AdamW `lr0=0.002` | neck/head adapt to single "sign" class, backbone untouched |
+| B | from stage A `last.pt`, `freeze=0`, AdamW `lr0=0.0006`, ≤90 epochs, `patience=20` | whole net fine-tunes gently; early stop picks best epoch (fitness = mAP50-95) |
+
+Shared: `imgsz=1280`, `batch=4` (3.5 GB VRAM peak on 6 GB RTX 3060), **`workers=2`**
+(was 4 — see ops notes), `seed=0`, single class `sign`, negatives kept.
+Splits: `fold0-4.yaml` + `_{train,val}.txt` lists (stratified by has-sign, SEED=0),
+`final.yaml` = all 600.
+
+### Results
+
+**5-fold CV** (best stage-B epoch per fold; mean mAP50-95 **0.8789**, min 0.869,
+max 0.8872, relative spread 2.1 %, 160 min total):
+
+| Fold | best ep | P | R | mAP50 | mAP50-95 |
+|---|---|---|---|---|---|
+| 0 | 34/54 | 0.979 | 0.952 | 0.987 | 0.874 |
+| 1 | 36/56 | 0.994 | 0.974 | 0.998 | 0.884 |
+| 2 | 66/86 | 0.982 | 0.993 | 1.000 | 0.880 |
+| 3 | 40/60 | 0.983 | 0.978 | 0.986 | 0.869 |
+| 4 | 73/90 | 0.973 | 0.999 | 0.996 | 0.887 |
+
+**Final model** (all 600 imgs): best epoch 77/90, val P 0.9996 / R 1.0 /
+mAP50 1.0 / mAP50-95 0.965, 112 min.
+
+**Held-out test — the number to report** (300 imgs, 361 instances, 65 backgrounds):
+**precision 0.9835, recall 0.9945, mAP50 0.999, mAP50-95 0.9022**
+(`runs/detect/final_results.json`; CV in `runs/detect/cv_results.json`).
+
+Deliverable weights: **`runs/detect/final_B/weights/best.pt`**.
+
+### Resumability + ops notes (learned the hard way)
+
+- Progress tracked in `runs/detect/train_state.json` (12 stages, all `done`);
+  `last.pt` saves every epoch. **Any interruption → rerun
+  `python scripts/train_gtsdb_cv.py --stage all`** — finished stages skip,
+  interrupted stage resumes from its last epoch. Never delete `runs/detect/`.
+- Two crash causes hit during training, both RAM (16 GB machine), not GPU:
+  1. native access violation `0xc0000005` in `cv2.pyd` (OpenCV 5.1.0 suspected;
+     if it recurs → `pip install "opencv-python<5"`)
+  2. `MemoryError` in a DataLoader worker → fixed by `workers 4→2`
+    (an allowed ultralytics resume override)
+- **Sleep/lid-close kills training** (CUDA dies; one sleep cost 6.6 h of frozen
+  wall time). Keep plugged in + lid open; resume works if it dies anyway.
+- Analysis tooling: `scripts/plot_metrics.py` (metrics over time, windows + PNGs)
+  and `scripts/test_random.py` (random-image testing vs GT, grid window) — both
+  verified working; see §4.
+
+## 8. Open next steps
+
+1. ~~Stage 1 training~~ — **done, see §7.** Optionally commit the analysis scripts.
+2. **Stage 2**: build and train the 43-class CNN on `data/gtsrb_cls/`, accuracy +
+   per-class F1 + confusion matrix (split already track-safe, §5).
+3. End-to-end inference module: image, video file, webcam; Stage 1 box → Stage 2
+   crop → class label + confidence overlay.
+4. Final evaluation report (per-stage + combined metrics) and failure analysis.
+5. Only if needed (Stage 1 was strong): escalate detection data — synthetic
+   paste-up of GTSRB crops → Tsinghua-Tencent 100K → Mapillary (CC BY-NC).
+   Always evaluate only on GTSDB's held-out split.

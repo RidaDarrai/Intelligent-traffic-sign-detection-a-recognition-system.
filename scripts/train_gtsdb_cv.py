@@ -184,7 +184,7 @@ def run_or_resume_stage(
     if last.exists():
         print(f"stage {run_dir.name}: resuming from {last}")
         YOLO(str(last)).train(
-            resume=True, data=str(resume_data), workers=4, device=0, plots=True
+            resume=True, data=str(resume_data), workers=2, device=0, plots=True
         )
     else:
         YOLO(fresh_model).train(**fresh_kwargs)
@@ -204,7 +204,7 @@ def train_two_stage(tag: str, data_yaml: Path, args, state: dict) -> dict:
         imgsz=args.imgsz,
         batch=args.batch,
         device=0,
-        workers=4,
+        workers=2,
         optimizer="AdamW",
         plots=True,
         cache=False,
@@ -320,7 +320,7 @@ def run_final(args) -> dict:
         imgsz=args.imgsz,
         batch=args.batch,
         device=0,
-        workers=4,
+        workers=2,
         name="final_test",
     )
     rd = metrics.results_dict
