@@ -215,7 +215,12 @@ Deliverable weights: **`runs/detect/final_B/weights/best.pt`**.
 - [x] **End-to-end inference module** — `scripts/inference/predict.py`
       (image + video tested with both trained models; webcam mode coded but
       needs a live check on a machine with a camera)
-- [ ] Final evaluation report (per-stage + combined) and failure analysis
+- [x] **Combined pipeline evaluator** — `scripts/analysis/evaluate_pipeline.py`
+      measures detector localisation and detector + classifier correctness on
+      the GTSDB held-out test split; results in `runs/combined/results.json`
+- [x] **Streamlit wrapper** — `app.py` provides image, webcam, and video
+      inference plus model metrics and detected-sign crop galleries
+- [ ] Written final evaluation report and expanded failure analysis
 - [ ] Data escalation (only if needed; Stage 1 was strong) — synthetic paste-up
       → Tsinghua-Tencent 100K → Mapillary (CC BY-NC); always evaluate only on
       GTSDB's held-out split
@@ -313,3 +318,54 @@ rare "restriction ends" signs (n=90–150) and the mutual 80/end-of-80 pair.
 **Deliverable weights:** `runs/cls/full/best.pt`.
 Curves: `runs/cls/plots/training_curves.png`; random-sample grid:
 `runs/cls/random_test/`.
+
+## 10. Combined evaluation and Streamlit interface (Dec 17, 2026)
+
+### Combined evaluator
+
+`scripts/analysis/evaluate_pipeline.py` chains the exact detector and classifier
+used by `scripts/inference/predict.py` over all 300 GTSDB held-out test images.
+It reports localisation metrics, combined box + class correctness, oracle
+accuracy on ground-truth crops, and false-positive details.
+
+Held-out combined results:
+
+| Metric | Result |
+|---|---:|
+| Detection precision | 0.9377 |
+| Detection recall | 1.0000 |
+| Combined precision | 0.9377 |
+| Combined recall | 1.0000 |
+| Class accuracy given matched box | 1.0000 |
+| Oracle accuracy on GT crops | 1.0000 |
+| Missed detections | 0 |
+| False positives | 24 |
+| Wrong matched classifications | 0 |
+
+All 361 ground-truth signs were detected and classified correctly. The false
+positives are 24 background detections, not misses or wrong matched classes.
+
+### Streamlit app
+
+`app.py` wraps both trained models in a local Streamlit interface. Run it with:
+
+```bash
+pip install -r requirements.txt
+streamlit run app.py
+```
+
+Features:
+- image, webcam, and video source modes
+- detector confidence threshold
+- optional on-frame labels
+- GPU/CPU device status
+- crop gallery below image and completed video inference
+- sign name, ClassID, box coordinates, detector confidence, classifier
+  confidence, and combined confidence
+- video de-duplication by class + IoU, retaining the strongest duplicate
+- Stage 1, Stage 2, and combined metric panels
+- classifier confusion matrix and training curves
+
+Random-test scripts now default to six samples:
+- `scripts/analysis/test_random.py`
+- `scripts/classifier/test_random_cls.py`
