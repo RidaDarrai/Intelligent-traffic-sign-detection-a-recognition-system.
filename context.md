@@ -75,6 +75,7 @@ d1a3c2d  Add context.md: compressed record of the project setup session
 42e9e52  Add YOLO pilot: env check + 3-epoch smoke test, fix dataset YAML and torchvision CUDA
 889665a  Add 5-fold CV Stage 1 training script (two-stage freeze/unfreeze, imgsz=1280)
 e21ad0d  Make Stage 1 CV training resumable (state file + per-epoch last.pt resume)
+e1c3c69  Add metrics-plotting and random-test scripts; record Stage 1 results in context.md
 ```
 
 Scripts — organised by pipeline stage in subfolders (reorganised Dec 17, 2026;
@@ -108,8 +109,24 @@ always run from the repo root):
   saves annotated images + `random_test_summary.json` to `runs/detect/random_test/`;
   flags `--n --split {train,val,test,all} --seed --conf --weights --no-show`
 
-`scripts/classifier/` — Stage 2 (not created yet; planned home for
-`train_gtsrb_cnn.py`, its evaluation + curves, and the classifier `test_random.py`)
+`scripts/classifier/` — Stage 2 (43-class CNN)
+- **`sign_cnn.py`** lives in `common/` (model definition shared by all three below)
+- **`train_gtsrb_cnn.py`** — RUN: the Stage 2 trainer — hand-built SignCNN,
+  AdamW + warmup/cosine, no horizontal flip, **resumable** (`runs/cls/<run>/train_state.json`
+  + per-epoch `last.pt`); `--pilot` = 2-epoch smoke test into `runs/cls/pilot/`
+- **`evaluate_cnn.py`** — RUN: top-1 accuracy + per-class P/R/F1 + macro-F1 +
+  43×43 confusion matrix (PNG) → `runs/cls/results.json` + `confusion_matrix.png`;
+  flags `--weights --split {train,val,test} --out --no-show`
+- **`plot_cls_metrics.py`** — RUN: train/val loss, accuracy + lr curves →
+  `runs/cls/plots/training_curves.png`; flags `--run {full,pilot} --no-show`
+- **`test_random_cls.py`** — RUN: random crops with GT vs predicted class +
+  confidence (green/red grid) → `runs/cls/random_test/`;
+  flags `--n --split --seed --weights --no-show`
+
+`scripts/inference/` — end-to-end integration (both stages chained)
+- **`predict.py`** — RUN: image / video file / webcam → YOLO boxes → ROI crop →
+  SignCNN label + confidence overlay; flags `--source --det-weights --cls-weights
+  --conf --save --show --no-show --no-save`
 
 Plus `README.md` (design rationale + reproduction steps) and `.gitignore`.
 
@@ -186,14 +203,113 @@ Deliverable weights: **`runs/detect/final_B/weights/best.pt`**.
   and `scripts/analysis/test_random.py` (random-image testing vs GT, grid window) — both
   verified working; see §4.
 
-## 8. Open next steps
+## 8. Status checklist
 
-1. ~~Stage 1 training~~ — **done, see §7.** Optionally commit the analysis scripts.
-2. **Stage 2**: build and train the 43-class CNN on `data/gtsrb_cls/`, accuracy +
-   per-class F1 + confusion matrix (split already track-safe, §5).
-3. End-to-end inference module: image, video file, webcam; Stage 1 box → Stage 2
-   crop → class label + confidence overlay.
-4. Final evaluation report (per-stage + combined metrics) and failure analysis.
-5. Only if needed (Stage 1 was strong): escalate detection data — synthetic
-   paste-up of GTSRB crops → Tsinghua-Tencent 100K → Mapillary (CC BY-NC).
-   Always evaluate only on GTSDB's held-out split.
+- [x] **Stage 1 training** — 5-fold CV + final model + held-out test, all done,
+      results recorded in §7 (test: P 0.9835 / R 0.9945 / mAP50 0.999 /
+      mAP50-95 **0.9022**)
+- [x] **Analysis tooling** — `plot_metrics.py` + `test_random.py`, committed
+      (`e1c3c69`), window display verified
+- [x] **Stage 2** — trained Dec 17, 2026, results in §9 (test: top-1
+      **0.9956**, macro-F1 **0.9941**); eval/plot/random tooling verified
+- [x] **End-to-end inference module** — `scripts/inference/predict.py`
+      (image + video tested with both trained models; webcam mode coded but
+      needs a live check on a machine with a camera)
+- [ ] Final evaluation report (per-stage + combined) and failure analysis
+- [ ] Data escalation (only if needed; Stage 1 was strong) — synthetic paste-up
+      → Tsinghua-Tencent 100K → Mapillary (CC BY-NC); always evaluate only on
+      GTSDB's held-out split
+
+## 9. Stage 2 — 43-class CNN (planned Dec 17, TRAINED same day)
+
+**Goal:** crop → one of 43 classes + confidence. The classifier must separate
+near-identical signs (speed-limit 60 vs 70) that Stage 1 deliberately ignores.
+
+**Data:** `data/gtsrb_cls/` — 33,359 train / 5,850 val / 12,630 test, 48×48
+RGB PNG, all 43 classes in every split, **0 track overlap** (§5). Val set is
+large and leak-free + there is an official test set → **no 5-fold CV needed**
+here (unlike Stage 1's 600 images).
+
+### Architecture — hand-built CNN (requirement: "own CNN")
+
+```
+48×48×3
+  → Block1: Conv3×3 32 → BN → ReLU → Conv3×3 32 → BN → ReLU → MaxPool   (48→24)
+  → Block2: Conv3×3 64 → BN → ReLU → Conv3×3 64 → BN → ReLU → MaxPool   (24→12)
+  → Block3: Conv3×3 128 → BN → ReLU → Conv3×3 128 → BN → ReLU → MaxPool (12→6)
+  → Block4: Conv3×3 256 → BN → ReLU → Conv3×3 256 → BN → ReLU → MaxPool (6→3)
+  → Global Average Pooling → Dropout 0.4 → FC 256 → ReLU → FC 43 (logits)
+```
+
+<1M params — right-sized for 33k small images (a ResNet would be overkill;
+YOLO's backbone would defeat "own CNN"). Trained from scratch.
+
+### Training recipe
+
+| Setting | Value | Note |
+|---|---|---|
+| Loss | CrossEntropy, label smoothing 0.1 | logits; smoothing dampens overconfidence |
+| Optimizer | AdamW, `lr0=1e-3`, `wd=1e-4` | small inputs → larger LR is safe (no pretrained weights to protect, unlike Stage 1) |
+| Schedule | 3-epoch warmup → cosine decay | |
+| Epochs / batch | ≤60, batch 128 | 48×48 fits easily in 6 GB |
+| Early stop | patience 10 on val accuracy | best checkpoint = `best.pt` |
+| Augmentation (train only) | ±10° rotation, brightness/contrast jitter, small zoom/translate | **NO horizontal flip** — mirroring changes sign meaning (keep-left ↔ keep-right, one-way arrows) |
+| Ops | `seed=0`, `workers=2`, per-epoch checkpoint + `train_state.json` | same resumability pattern as Stage 1; sleep still kills runs |
+
+### Evaluation (the three required metrics)
+
+1. **Top-1 accuracy** on the 12,630-image test set (headline number)
+2. **Per-class precision / recall / F1 + macro-F1** (sklearn) — catches classes
+   the model quietly fails on despite high overall accuracy
+3. **43×43 confusion matrix** (PNG) — expect residual confusion among
+   speed-limit variants; that's the interesting failure analysis
+
+Plus loss/accuracy curves over epochs (reuse the `plot_metrics.py` style).
+
+### Milestones
+
+1. `scripts/classifier/train_gtsrb_cnn.py` + **2-epoch pilot** (verify pipeline / GPU /
+   loss falls — same discipline as the Stage 1 pilot)
+2. Full training + early stopping — expect **~15–30 min total** (tiny images;
+   nothing like Stage 1's 1280-px runs)
+3. Evaluation → `runs/cls/results.json` + confusion-matrix PNG + curves
+4. Classifier version of `test_random.py`: window grid of random crops with
+   GT vs predicted class + confidence
+5. → integration (checklist §8): detector box → ROI crop → CNN → overlay
+
+All five milestones done. Files: model in `scripts/common/sign_cnn.py`;
+trainer / evaluator / curves / random-test in `scripts/classifier/`;
+integration in `scripts/inference/predict.py`.
+
+### Results (Dec 17, 2026)
+
+**Recipe as executed** = the plan above, unchanged, plus AMP mixed precision
+(`torch.autocast`), `persistent_workers`, pin_memory. Actual model size
+**1,250,059 params** (the plan's "<1M" estimate was slightly off — two convs
+per block at 256 channels cost ~1.17M of it; still tiny).
+
+**Training:** pilot 2 epochs → then full run **48 epochs (0–47), early-stopped
+at patience 10, best epoch 37, total ~15 min wall clock** (~18 s/epoch after a
+35 s first epoch; matched the estimate). Val accuracy climbed 0.952 (ep 0) →
+0.9993 (ep 37); train accuracy saturated at 1.0000 by ep 20 (label smoothing
+keeps the loss falling).
+
+**Held-out test (12,630 official GTSRB images) — the numbers to report:**
+**top-1 accuracy 0.9956** (12,574/12,630), **macro-F1 0.9941**
+(`runs/cls/results.json`; confusion matrix `runs/cls/confusion_matrix.png`).
+
+| Worst classes by F1 | F1 | P | R | n |
+|---|---|---|---|---|
+| 42 End of no passing > 3.5 t | 0.947 | 0.900 | 1.000 | 90 |
+| 6 End of speed limit 80 | 0.962 | 1.000 | 0.927 | 150 |
+| 37 Go straight or left | 0.975 | 0.967 | 0.983 | 60 |
+| 40 Roundabout mandatory | 0.978 | 0.978 | 0.978 | 90 |
+| 5 Speed limit 80 | 0.982 | 0.965 | 1.000 | 630 |
+
+Failure analysis is thin by design: the speed-limit-60-vs-70 confusion the
+two-stage split was built for did **not** materialise — the worst classes are
+rare "restriction ends" signs (n=90–150) and the mutual 80/end-of-80 pair.
+
+**Deliverable weights:** `runs/cls/full/best.pt`.
+Curves: `runs/cls/plots/training_curves.png`; random-sample grid:
+`runs/cls/random_test/`.
