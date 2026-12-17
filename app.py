@@ -119,6 +119,57 @@ def run_image(
     return annotate_frame(frame, detections, names, show_labels), detections, elapsed_ms
 
 
+def crop_sign(frame: np.ndarray, detection: dict) -> np.ndarray:
+    x1, y1, x2, y2 = detection["box"]
+    crop = frame[max(0, y1):max(0, y2), max(0, x1):max(0, x2)]
+    return crop if crop.size else frame
+
+
+def show_detected_signs(
+    frame: np.ndarray,
+    detections: list[dict],
+    names: list[str],
+    context: str,
+) -> None:
+    if not detections:
+        st.info("No traffic signs passed the selected detector threshold.")
+        return
+
+    st.subheader(f"Detected signs ({len(detections)})")
+    columns = st.columns(min(4, len(detections)))
+    for index, detection in enumerate(detections):
+        col = columns[index % len(columns)]
+        crop = crop_sign(frame, detection)
+        x1, y1, x2, y2 = detection["box"]
+        with col:
+            st.image(
+                cv2.cvtColor(crop, cv2.COLOR_BGR2RGB),
+                caption=f"Sign {index + 1}",
+                use_container_width=True,
+            )
+            st.markdown(f"**{names[detection['class_id']]}**")
+            st.caption(
+                f"Class ID: {detection['class_id']}  \n"
+                f"Bounding box: {x1}, {y1}, {x2}, {y2}  \n"
+                f"{context}"
+            )
+            st.progress(detection["cls_conf"], text=f"Classifier: {detection['cls_conf']:.1%}")
+            st.progress(detection["det_conf"], text=f"Detector: {detection['det_conf']:.1%}")
+            st.progress(detection["score"], text=f"Combined: {detection['score']:.1%}")
+
+
+def box_iou(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> float:
+    ax1, ay1, ax2, ay2 = a
+    bx1, by1, bx2, by2 = b
+    ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+    ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+    intersection = max(0, ix2 - ix1) * max(0, iy2 - iy1)
+    area_a = max(0, ax2 - ax1) * max(0, ay2 - ay1)
+    area_b = max(0, bx2 - bx1) * max(0, by2 - by1)
+    union = area_a + area_b - intersection
+    return intersection / union if union else 0.0
+
+
 detector, classifier, device, names = load_models()
 
 st.markdown(
@@ -183,17 +234,12 @@ with tab_run:
                     caption=f"{len(detections)} sign(s) detected in {elapsed_ms:.0f} ms",
                     use_container_width=True,
                 )
-
-                if detections:
-                    st.subheader("Predictions")
-                    for d in detections:
-                        cols = st.columns([3, 1, 1, 1])
-                        cols[0].write(names[d["class_id"]])
-                        cols[1].metric("Class", f"{d['cls_conf']:.1%}")
-                        cols[2].metric("Detection", f"{d['det_conf']:.1%}")
-                        cols[3].metric("Combined", f"{d['score']:.1%}")
-                else:
-                    st.info("No traffic signs passed the selected detector threshold.")
+                show_detected_signs(
+                    frame,
+                    detections,
+                    names,
+                    f"Inference time: {elapsed_ms:.0f} ms",
+                )
 
         elif source_tab == "Webcam":
             camera_frame = st.camera_input("Capture a frame")
@@ -207,6 +253,12 @@ with tab_run:
                     cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB),
                     caption=f"{len(detections)} sign(s) detected in {elapsed_ms:.0f} ms",
                     use_container_width=True,
+                )
+                show_detected_signs(
+                    frame,
+                    detections,
+                    names,
+                    f"Inference time: {elapsed_ms:.0f} ms",
                 )
 
         else:
@@ -222,6 +274,7 @@ with tab_run:
                 progress = st.progress(0)
                 frame_count = 0
                 detection_count = 0
+                unique_signs: list[dict] = []
 
                 while cap.isOpened() and frame_count < max_frames:
                     ok, frame = cap.read()
@@ -232,6 +285,27 @@ with tab_run:
                     )
                     detection_count += len(detections)
                     frame_count += 1
+                    for detection in detections:
+                        duplicate_index = None
+                        for index, existing in enumerate(unique_signs):
+                            if (
+                                existing["detection"]["class_id"] == detection["class_id"]
+                                and box_iou(
+                                    existing["detection"]["box"],
+                                    detection["box"],
+                                ) >= 0.5
+                            ):
+                                duplicate_index = index
+                                break
+                        candidate = {
+                            "detection": detection,
+                            "crop": crop_sign(frame, detection),
+                            "frame": frame_count,
+                        }
+                        if duplicate_index is None:
+                            unique_signs.append(candidate)
+                        elif detection["score"] > unique_signs[duplicate_index]["detection"]["score"]:
+                            unique_signs[duplicate_index] = candidate
                     progress.progress(min(frame_count / max_frames, 1.0))
                     frame_slot.image(
                         cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB),
@@ -242,6 +316,38 @@ with tab_run:
                 st.success(
                     f"Inspected {frame_count} frame(s); found {detection_count} sign detections."
                 )
+                if unique_signs:
+                    st.subheader(f"Unique signs found ({len(unique_signs)})")
+                    columns = st.columns(min(4, len(unique_signs)))
+                    for index, item in enumerate(unique_signs):
+                        detection = item["detection"]
+                        with columns[index % len(columns)]:
+                            st.image(
+                                cv2.cvtColor(item["crop"], cv2.COLOR_BGR2RGB),
+                                caption=f"First/strongest sample: frame {item['frame']}",
+                                use_container_width=True,
+                            )
+                            st.markdown(f"**{names[detection['class_id']]}**")
+                            x1, y1, x2, y2 = detection["box"]
+                            st.caption(
+                                f"Class ID: {detection['class_id']}  \n"
+                                f"Frame: {item['frame']}  \n"
+                                f"Bounding box: {x1}, {y1}, {x2}, {y2}"
+                            )
+                            st.progress(
+                                detection["cls_conf"],
+                                text=f"Classifier: {detection['cls_conf']:.1%}",
+                            )
+                            st.progress(
+                                detection["det_conf"],
+                                text=f"Detector: {detection['det_conf']:.1%}",
+                            )
+                            st.progress(
+                                detection["score"],
+                                text=f"Combined: {detection['score']:.1%}",
+                            )
+                else:
+                    st.info("No traffic signs passed the selected detector threshold.")
 
 with tab_metrics:
     st.subheader("Held-out model performance")
