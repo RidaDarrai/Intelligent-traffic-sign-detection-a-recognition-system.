@@ -8,7 +8,7 @@ sample, and saves the annotated grid + a summary JSON to
 runs/cls/random_test/.
 
 Usage (from the repo root):
-  python scripts/classifier/test_random_cls.py                     # 12 from test
+  python scripts/classifier/test_random_cls.py                     # 6 from test
   python scripts/classifier/test_random_cls.py --n 20 --split val
   python scripts/classifier/test_random_cls.py --seed 7 --weights runs/cls/pilot/best.pt
   python scripts/classifier/test_random_cls.py --no-show           # save only
@@ -38,7 +38,7 @@ OUT_DIR = RUNS / "random_test"
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Test the CNN on random dataset crops")
-    ap.add_argument("--n", type=int, default=12, help="number of images")
+    ap.add_argument("--n", type=int, default=6, help="number of images")
     ap.add_argument("--split", choices=["train", "val", "test"], default="test")
     ap.add_argument("--seed", type=int, default=None, help="random seed")
     ap.add_argument("--weights", type=Path, default=DEFAULT_WEIGHTS)

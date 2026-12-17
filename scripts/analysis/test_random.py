@@ -8,7 +8,7 @@ prediction against the ground-truth label file with greedy IoU >= 0.5
 matching so you get a TP / FP / FN precision-recall read at a glance.
 
 Usage (from the repo root):
-  python scripts/analysis/test_random.py                          # 12 random test images
+  python scripts/analysis/test_random.py                          # 6 random test images
   python scripts/analysis/test_random.py --n 20 --split train     # 20 from train
   python scripts/analysis/test_random.py --seed 7 --conf 0.25
   python scripts/analysis/test_random.py --no-show                # no window, save only
@@ -66,7 +66,7 @@ def iou(a, b) -> float:
 # ---------------------------------------------------------------- main
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Test the detector on random dataset images")
-    p.add_argument("--n", type=int, default=12, help="number of random images")
+    p.add_argument("--n", type=int, default=6, help="number of random images")
     p.add_argument("--split", default="test", choices=["train", "val", "test", "all"],
                    help="which split to sample from (default: held-out test)")
     p.add_argument("--seed", type=int, default=None, help="random seed (default: random)")
