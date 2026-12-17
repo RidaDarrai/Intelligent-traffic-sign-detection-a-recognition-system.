@@ -26,11 +26,13 @@ import argparse
 import csv
 import json
 import random
+import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
 import cv2
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
 from sign_classes import SIGN_NAMES, SIGN_TAGS
 
 SRC = Path("data/gtsrb/GTSRB")

@@ -8,10 +8,10 @@ prediction against the ground-truth label file with greedy IoU >= 0.5
 matching so you get a TP / FP / FN precision-recall read at a glance.
 
 Usage (from the repo root):
-  python scripts/test_random.py                          # 12 random test images
-  python scripts/test_random.py --n 20 --split train     # 20 from train
-  python scripts/test_random.py --seed 7 --conf 0.25
-  python scripts/test_random.py --no-show                # no window, save only
+  python scripts/analysis/test_random.py                          # 12 random test images
+  python scripts/analysis/test_random.py --n 20 --split train     # 20 from train
+  python scripts/analysis/test_random.py --seed 7 --conf 0.25
+  python scripts/analysis/test_random.py --no-show                # no window, save only
 """
 
 import argparse
@@ -24,7 +24,7 @@ import cv2
 import matplotlib.pyplot as plt
 from ultralytics import YOLO
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 DATASET = ROOT / "data" / "yolo" / "gtsdb"
 RUNS = ROOT / "runs" / "detect"
 DEFAULT_WEIGHTS = RUNS / "final_B" / "weights" / "best.pt"

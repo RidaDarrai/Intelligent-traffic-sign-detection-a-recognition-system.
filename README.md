@@ -43,12 +43,24 @@ Key data decisions:
 
 ```
 scripts/
-  sign_classes.py     43 class names + GTSDB grouping tags
-  peek_zip.py         list a remote zip via HTTP range requests
-  prepare_gtsdb.py    GTSDB gt.txt -> YOLO labels + dataset yaml + stats
-  prepare_gtsrb.py    GTSRB -> ROI crops, track-aware split, manifests
+  common/             shared modules (imported by other scripts)
+    sign_classes.py     43 class names + GTSDB grouping tags
+    check_environment.py CUDA / GPU / weight-download smoke test
+  data_prep/          dataset download, conversion, inspection
+    peek_zip.py         list a remote zip via HTTP range requests
+    prepare_gtsdb.py    GTSDB gt.txt -> YOLO labels + dataset yaml + stats
+    prepare_gtsrb.py    GTSRB -> ROI crops, track-aware split, manifests
+    preview_gtsdb.py    random images + GT boxes in a window
+  detector/           Stage 1 training (YOLO on GTSDB)
+    train_detector.py   3-epoch pilot: does it work at all?
+    train_gtsdb_cv.py   5-fold CV + final model + test eval (resumable)
+  analysis/           Stage 1 evaluation & visualisation
+    plot_metrics.py     metrics/losses/lr over epochs -> windows + PNGs
+    test_random.py      random-image predictions vs GT, TP/FP/FN readout
 data/                 datasets (gitignored, see below)
 ```
+
+Stage 2 (the GTSRB CNN) will live in `scripts/classifier/` when built.
 
 ## Reproducing the data
 
@@ -64,8 +76,8 @@ tar -xf data/raw/GTSRB_Final_Training_Images.zip -C data/gtsrb
 tar -xf data/raw/GTSRB_Final_Test_Images.zip     -C data/gtsrb
 tar -xf data/raw/GTSRB_Final_Test_GT.zip         -C data/gtsrb
 # 3. convert
-python scripts/prepare_gtsdb.py            # -> data/yolo/gtsdb/
-python scripts/prepare_gtsrb.py            # -> data/gtsrb_cls/
+python scripts/data_prep/prepare_gtsdb.py            # -> data/yolo/gtsdb/
+python scripts/data_prep/prepare_gtsrb.py            # -> data/gtsrb_cls/
 ```
 
 ## Citations

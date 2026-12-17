@@ -10,8 +10,8 @@ plus saves it as PNG in runs/detect/plots/:
   cv_summary.png      per-fold best mAP50-95 with the CV mean
 
 Usage (from the repo root):
-  python scripts/plot_metrics.py                 # 3 chart windows + PNGs
-  python scripts/plot_metrics.py --no-show       # PNGs only
+  python scripts/analysis/plot_metrics.py                 # 3 chart windows + PNGs
+  python scripts/analysis/plot_metrics.py --no-show       # PNGs only
 """
 
 import argparse
@@ -21,7 +21,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 RUNS = ROOT / "runs" / "detect"
 OUT = RUNS / "plots"
 N_FOLDS = 5

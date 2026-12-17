@@ -17,9 +17,9 @@ completed stage, and ultralytics saves last.pt every epoch. If the run dies
 skipped and an interrupted stage resumes from its last saved epoch.
 
 Usage (from the repo root):
-  python scripts/train_gtsdb_cv.py --stage cv      # 5 folds
-  python scripts/train_gtsdb_cv.py --stage final    # final model on all 600 + test eval
-  python scripts/train_gtsdb_cv.py --stage all      # everything
+  python scripts/detector/train_gtsdb_cv.py --stage cv      # 5 folds
+  python scripts/detector/train_gtsdb_cv.py --stage final    # final model on all 600 + test eval
+  python scripts/detector/train_gtsdb_cv.py --stage all      # everything
 """
 
 import argparse
@@ -31,7 +31,7 @@ from pathlib import Path
 
 from ultralytics import YOLO
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 DATASET = ROOT / "data" / "yolo" / "gtsdb"
 RUNS = ROOT / "runs" / "detect"
 STATE_PATH = RUNS / "train_state.json"

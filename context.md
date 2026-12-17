@@ -77,16 +77,28 @@ d1a3c2d  Add context.md: compressed record of the project setup session
 e21ad0d  Make Stage 1 CV training resumable (state file + per-epoch last.pt resume)
 ```
 
-Scripts (all in `scripts/`):
-- **`sign_classes.py`** — 43 class names + GTSDB tags + superclass ID lists (imported, not run)
+Scripts — organised by pipeline stage in subfolders (reorganised Dec 17, 2026;
+always run from the repo root):
+
+`scripts/common/` (shared, imported — not run)
+- **`sign_classes.py`** — 43 class names + GTSDB tags + superclass ID lists.
+  Import with the shim used elsewhere:
+  `sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))`
+- **`check_environment.py`** — RUN-able exception: CUDA / GPU matmul /
+  weight-download smoke test
+
+`scripts/data_prep/` — dataset preparation & inspection
 - **`peek_zip.py`** — list a remote zip's contents via HTTP range requests (used to confirm the GTSDB split without downloading 1.6 GB more)
 - **`prepare_gtsdb.py`** — RUN: gt.txt → YOLO dataset + `gtsdb.yaml` + `manifest.csv` + `stats.json`
 - **`prepare_gtsrb.py`** — RUN: ROI crops → 48×48 PNGs, track-aware split, `manifest.csv` + `class_names.json`
-- **`check_environment.py`** — RUN: CUDA / GPU matmul / weight-download smoke test
+- **`preview_gtsdb.py`** — RUN: matplotlib window with 6 random images + GT boxes
+
+`scripts/detector/` — Stage 1 training
 - **`train_detector.py`** — RUN: 3-epoch YOLOv8n pilot (the "does it work at all" test)
 - **`train_gtsdb_cv.py`** — RUN: the real Stage 1 trainer — 5-fold CV + final model + test eval,
   two-stage freeze/unfreeze, **resumable** (see §7)
-- **`preview_gtsdb.py`** — RUN: matplotlib window with 6 random images + GT boxes
+
+`scripts/analysis/` — Stage 1 evaluation & visualisation
 - **`plot_metrics.py`** — RUN: graphs evaluation metrics over time — 3 chart windows
   (CV metrics grid, final-model metrics/losses/lr, CV summary bars) + PNGs in
   `runs/detect/plots/`; `--no-show` = PNGs only
@@ -95,6 +107,9 @@ Scripts (all in `scripts/`):
   matches against labels (IoU ≥ 0.5) and prints TP/FP/FN + precision/recall;
   saves annotated images + `random_test_summary.json` to `runs/detect/random_test/`;
   flags `--n --split {train,val,test,all} --seed --conf --weights --no-show`
+
+`scripts/classifier/` — Stage 2 (not created yet; planned home for
+`train_gtsrb_cnn.py`, its evaluation + curves, and the classifier `test_random.py`)
 
 Plus `README.md` (design rationale + reproduction steps) and `.gitignore`.
 
@@ -118,7 +133,7 @@ all 43 classes in every split; 0 track overlap between train and val.
 
 ## 7. Stage 1 — TRAINING COMPLETE (Dec 14–15, 2026)
 
-### Recipe as executed (`scripts/train_gtsdb_cv.py`)
+### Recipe as executed (`scripts/detector/train_gtsdb_cv.py`)
 
 Per fold (×5) and again for the final model, two stages:
 
@@ -158,7 +173,7 @@ Deliverable weights: **`runs/detect/final_B/weights/best.pt`**.
 
 - Progress tracked in `runs/detect/train_state.json` (12 stages, all `done`);
   `last.pt` saves every epoch. **Any interruption → rerun
-  `python scripts/train_gtsdb_cv.py --stage all`** — finished stages skip,
+  `python scripts/detector/train_gtsdb_cv.py --stage all`** — finished stages skip,
   interrupted stage resumes from its last epoch. Never delete `runs/detect/`.
 - Two crash causes hit during training, both RAM (16 GB machine), not GPU:
   1. native access violation `0xc0000005` in `cv2.pyd` (OpenCV 5.1.0 suspected;
@@ -167,8 +182,8 @@ Deliverable weights: **`runs/detect/final_B/weights/best.pt`**.
     (an allowed ultralytics resume override)
 - **Sleep/lid-close kills training** (CUDA dies; one sleep cost 6.6 h of frozen
   wall time). Keep plugged in + lid open; resume works if it dies anyway.
-- Analysis tooling: `scripts/plot_metrics.py` (metrics over time, windows + PNGs)
-  and `scripts/test_random.py` (random-image testing vs GT, grid window) — both
+- Analysis tooling: `scripts/analysis/plot_metrics.py` (metrics over time, windows + PNGs)
+  and `scripts/analysis/test_random.py` (random-image testing vs GT, grid window) — both
   verified working; see §4.
 
 ## 8. Open next steps
