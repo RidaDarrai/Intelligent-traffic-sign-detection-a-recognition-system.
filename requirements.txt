@@ -1,0 +1,9 @@
+streamlit>=1.40
+opencv-python>=4.10
+torch
+ultralytics>=8.4
+Pillow
+numpy
+matplotlib
+pandas
+scikit-learn

@@ -119,6 +119,13 @@ python scripts/inference/predict.py --source video.mp4
 python scripts/inference/predict.py --source 0         # webcam, q to quit
 ```
 
+## Streamlit demo
+
+```bash
+pip install -r requirements.txt
+streamlit run app.py
+```
+
 Weights: `runs/detect/final_B/weights/best.pt` (stage 1) and
 `runs/cls/full/best.pt` (stage 2).
 
