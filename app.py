@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import subprocess
 import sys
 import tempfile
 import time
@@ -145,7 +147,7 @@ def show_detected_signs(
             st.image(
                 cv2.cvtColor(crop, cv2.COLOR_BGR2RGB),
                 caption=f"Sign {index + 1}",
-                use_container_width=True,
+                width="stretch",
             )
             st.markdown(f"**{names[detection['class_id']]}**")
             st.caption(
@@ -158,16 +160,184 @@ def show_detected_signs(
             st.progress(detection["score"], text=f"Combined: {detection['score']:.1%}")
 
 
-def box_iou(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> float:
-    ax1, ay1, ax2, ay2 = a
-    bx1, by1, bx2, by2 = b
-    ix1, iy1 = max(ax1, bx1), max(ay1, by1)
-    ix2, iy2 = min(ax2, bx2), min(ay2, by2)
-    intersection = max(0, ix2 - ix1) * max(0, iy2 - iy1)
-    area_a = max(0, ax2 - ax1) * max(0, ay2 - ay1)
-    area_b = max(0, bx2 - bx1) * max(0, by2 - by1)
-    union = area_a + area_b - intersection
-    return intersection / union if union else 0.0
+def _count_frames(path: str) -> int:
+    """Decode-count frames when CAP_PROP_FRAME_COUNT is unavailable."""
+    cap = cv2.VideoCapture(path)
+    count = 0
+    try:
+        while cap.read()[0]:
+            count += 1
+    finally:
+        cap.release()
+    return count
+
+
+def video_key(data: bytes) -> str:
+    """Stable identity for an uploaded video (content hash)."""
+    return hashlib.sha256(data).hexdigest()
+
+
+def analyze_video_pass(
+    state: dict,
+    targets: list[int],
+    limit: int,
+    conf: float,
+    detector,
+    classifier,
+    device,
+) -> None:
+    """Run Stage 1+2 on the given frame indices; results are saved into state.
+
+    Frames are decoded sequentially (targets may be sparse on a replay pass).
+    Nothing is displayed per frame -- only a progress bar.
+    """
+    cap = cv2.VideoCapture(state["path"])
+    if not cap.isOpened():
+        raise RuntimeError(f"cannot open video: {state['path']}")
+
+    target_set = set(targets)
+    progress = st.progress(0.0)
+    status = st.empty()
+    found = 0
+    try:
+        for index in range(limit):
+            ok, frame = cap.read()
+            if not ok:
+                state.setdefault("readable", index)
+                break
+            if index in target_set:
+                detections = process_frame(detector, classifier, frame, device, conf)
+                state["results"][index] = detections
+                found += len(detections)
+            progress.progress(min((index + 1) / max(limit, 1), 1.0))
+            status.caption(
+                f"Frame {index + 1}/{limit} · {len(state['results'])} analyzed · "
+                f"{found} detection(s) this pass"
+            )
+    finally:
+        cap.release()
+        progress.empty()
+        status.empty()
+    state["passes"] += 1
+
+
+def _ffmpeg_exe() -> str | None:
+    """Locate an ffmpeg binary for browser-playable H.264 output."""
+    import shutil
+
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    try:
+        import imageio_ffmpeg
+
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return None
+
+
+def render_video(state: dict, names: list[str], show_labels: bool, limit: int) -> bytes:
+    """Draw the saved per-frame results onto the source video -> mp4 bytes.
+
+    Frames are piped to ffmpeg (H.264/yuv420p) so browsers can play the
+    result; falls back to OpenCV's mp4v writer if ffmpeg is unavailable.
+    """
+    cap = cv2.VideoCapture(state["path"])
+    fps = cap.get(cv2.CAP_PROP_FPS) or 0
+    fps = fps if 1 <= fps <= 240 else 25.0
+
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".mp4") as tmp:
+        out_path = Path(tmp.name)
+    out_path.unlink(missing_ok=True)  # let the writer create it fresh
+
+    ffmpeg = _ffmpeg_exe()
+    proc = None
+    writer = None
+    width = height = None
+
+    def ensure_sink(frame: np.ndarray) -> None:
+        nonlocal proc, writer, width, height
+        if width is not None:
+            return
+        height, width = frame.shape[:2]
+        if ffmpeg:
+            proc = subprocess.Popen(
+                [
+                    ffmpeg, "-y", "-loglevel", "error",
+                    "-f", "rawvideo", "-pix_fmt", "bgr24",
+                    "-s", f"{width}x{height}", "-r", f"{fps:g}",
+                    "-i", "-",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    "-movflags", "+faststart",
+                    str(out_path),
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        else:
+            writer = cv2.VideoWriter(
+                str(out_path),
+                cv2.VideoWriter_fourcc(*"mp4v"),
+                fps,
+                (width, height),
+            )
+
+    try:
+        for index in range(limit):
+            ok, frame = cap.read()
+            if not ok:
+                break
+            ensure_sink(frame)
+            detections = state["results"].get(index)
+            annotated = (
+                annotate_frame(frame, detections, names, show_labels)
+                if detections
+                else frame
+            )
+            if proc is not None:
+                proc.stdin.write(annotated.tobytes())
+            else:
+                writer.write(annotated)
+    finally:
+        cap.release()
+        if proc is not None:
+            proc.stdin.close()
+            proc.wait()
+        if writer is not None:
+            writer.release()
+
+    if not out_path.exists():
+        return b""
+    data = out_path.read_bytes()
+    out_path.unlink(missing_ok=True)
+    return data
+
+
+def summarize_video_signs(results: dict[int, list[dict]], names: list[str]) -> list[dict]:
+    """Aggregate per-frame detections into one row per sign class."""
+    summary: dict[int, dict] = {}
+    for index in sorted(results):
+        for detection in results[index]:
+            entry = summary.setdefault(
+                detection["class_id"],
+                {"frames": 0, "best": 0.0, "first": index},
+            )
+            entry["frames"] += 1
+            entry["best"] = max(entry["best"], detection["cls_conf"])
+            entry["first"] = min(entry["first"], index)
+    rows = []
+    for class_id, entry in sorted(summary.items(), key=lambda kv: (-kv[1]["frames"], kv[0])):
+        rows.append(
+            {
+                "Sign": names[class_id],
+                "Class ID": class_id,
+                "Frames": entry["frames"],
+                "First frame": entry["first"] + 1,
+                "Best classifier conf": f"{entry['best']:.1%}",
+            }
+        )
+    return rows
 
 
 detector, classifier, device, names = load_models()
@@ -232,7 +402,7 @@ with tab_run:
                 st.image(
                     cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB),
                     caption=f"{len(detections)} sign(s) detected in {elapsed_ms:.0f} ms",
-                    use_container_width=True,
+                    width="stretch",
                 )
                 show_detected_signs(
                     frame,
@@ -252,7 +422,7 @@ with tab_run:
                 st.image(
                     cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB),
                     caption=f"{len(detections)} sign(s) detected in {elapsed_ms:.0f} ms",
-                    use_container_width=True,
+                    width="stretch",
                 )
                 show_detected_signs(
                     frame,
@@ -263,91 +433,139 @@ with tab_run:
 
         else:
             video = st.file_uploader("Upload a video", type=["mp4", "avi", "mov", "mkv"])
-            max_frames = st.slider("Maximum frames to inspect", 1, 300, 60, 10)
+            analyse_all = st.toggle(
+                "Analyse every frame",
+                value=False,
+                help="Ignore the frame limit and process the whole video.",
+            )
+            max_frames = st.slider(
+                "Maximum frames to inspect",
+                1,
+                300,
+                60,
+                10,
+                disabled=analyse_all,
+                help="Disabled while 'Analyse every frame' is on.",
+            )
+
             if video is not None:
-                with tempfile.NamedTemporaryFile(delete=False, suffix=Path(video.name).suffix) as tmp:
-                    tmp.write(video.getbuffer())
-                    video_path = tmp.name
+                data = video.getvalue()
+                key = video_key(data)
+                state = st.session_state.get("video_state")
 
-                cap = cv2.VideoCapture(video_path)
-                frame_slot = st.empty()
-                progress = st.progress(0)
-                frame_count = 0
-                detection_count = 0
-                unique_signs: list[dict] = []
+                if state is None or state["key"] != key:
+                    # New/different video -> fresh results (only invalidation reason).
+                    if state is not None:
+                        Path(state["path"]).unlink(missing_ok=True)
+                    with tempfile.NamedTemporaryFile(
+                        delete=False, suffix=Path(video.name).suffix
+                    ) as tmp:
+                        tmp.write(data)
+                    state = {
+                        "key": key,
+                        "path": tmp.name,
+                        "results": {},   # frame index -> detections ([] = no sign found)
+                        "passes": 0,
+                        "sig": None,
+                        "video_bytes": b"",
+                    }
+                    st.session_state.video_state = state
 
-                while cap.isOpened() and frame_count < max_frames:
-                    ok, frame = cap.read()
-                    if not ok:
-                        break
-                    annotated, detections, _ = run_image(
-                        frame, conf, detector, classifier, device, names, show_labels
-                    )
-                    detection_count += len(detections)
-                    frame_count += 1
-                    for detection in detections:
-                        duplicate_index = None
-                        for index, existing in enumerate(unique_signs):
-                            if (
-                                existing["detection"]["class_id"] == detection["class_id"]
-                                and box_iou(
-                                    existing["detection"]["box"],
-                                    detection["box"],
-                                ) >= 0.5
-                            ):
-                                duplicate_index = index
-                                break
-                        candidate = {
-                            "detection": detection,
-                            "crop": crop_sign(frame, detection),
-                            "frame": frame_count,
-                        }
-                        if duplicate_index is None:
-                            unique_signs.append(candidate)
-                        elif detection["score"] > unique_signs[duplicate_index]["detection"]["score"]:
-                            unique_signs[duplicate_index] = candidate
-                    progress.progress(min(frame_count / max_frames, 1.0))
-                    frame_slot.image(
-                        cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB),
-                        use_container_width=True,
-                    )
-
-                cap.release()
-                st.success(
-                    f"Inspected {frame_count} frame(s); found {detection_count} sign detections."
-                )
-                if unique_signs:
-                    st.subheader(f"Unique signs found ({len(unique_signs)})")
-                    columns = st.columns(min(4, len(unique_signs)))
-                    for index, item in enumerate(unique_signs):
-                        detection = item["detection"]
-                        with columns[index % len(columns)]:
-                            st.image(
-                                cv2.cvtColor(item["crop"], cv2.COLOR_BGR2RGB),
-                                caption=f"First/strongest sample: frame {item['frame']}",
-                                use_container_width=True,
-                            )
-                            st.markdown(f"**{names[detection['class_id']]}**")
-                            x1, y1, x2, y2 = detection["box"]
-                            st.caption(
-                                f"Class ID: {detection['class_id']}  \n"
-                                f"Frame: {item['frame']}  \n"
-                                f"Bounding box: {x1}, {y1}, {x2}, {y2}"
-                            )
-                            st.progress(
-                                detection["cls_conf"],
-                                text=f"Classifier: {detection['cls_conf']:.1%}",
-                            )
-                            st.progress(
-                                detection["det_conf"],
-                                text=f"Detector: {detection['det_conf']:.1%}",
-                            )
-                            st.progress(
-                                detection["score"],
-                                text=f"Combined: {detection['score']:.1%}",
-                            )
+                probe = cv2.VideoCapture(state["path"])
+                if not probe.isOpened():
+                    st.error("Could not open the uploaded video.")
+                    st.stop()
+                total = int(probe.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+                probe.release()
+                if analyse_all:
+                    if total <= 0:
+                        total = _count_frames(state["path"])  # rare: count by decoding
+                    limit = total
                 else:
-                    st.info("No traffic signs passed the selected detector threshold.")
+                    limit = min(max_frames, total) if total > 0 else max_frames
+                limit = min(limit, state.get("readable", limit))
+
+                # First pass runs automatically on a new video.
+                if state["passes"] == 0 and limit > 0:
+                    st.caption(
+                        f"First pass: analysing {limit} frame(s); "
+                        "results are saved silently."
+                    )
+                    analyze_video_pass(
+                        state, list(range(limit)), limit, conf, detector, classifier, device
+                    )
+                    limit = min(limit, state.get("readable", limit))
+
+                # Replay: frames with no sign saved (never analysed, or none found).
+                targets = [i for i in range(limit) if not state["results"].get(i)]
+                never_analysed = sum(1 for i in targets if i not in state["results"])
+                signless = len(targets) - never_analysed
+                if not targets:
+                    button_label = "Replay — nothing to re-check"
+                elif never_analysed and signless:
+                    button_label = (
+                        f"Replay — analyse {len(targets)} frame(s) "
+                        f"({never_analysed} new, {signless} without a sign)"
+                    )
+                elif never_analysed:
+                    button_label = f"Replay — analyse {never_analysed} new frame(s)"
+                else:
+                    button_label = f"Replay — re-check {signless} frame(s) without a sign"
+                replay_col, _ = st.columns([1, 2])
+                with replay_col:
+                    replay = st.button(
+                        button_label,
+                        disabled=not targets,
+                        width="stretch",
+                    )
+                if not targets and state["passes"] > 0:
+                    st.caption(
+                        "Every analysed frame already contains a sign — nothing left to re-check."
+                    )
+
+                if replay:
+                    analyze_video_pass(
+                        state, targets, limit, conf, detector, classifier, device
+                    )
+                    limit = min(limit, state.get("readable", limit))
+
+                if state["passes"] > 0:
+                    # Re-render only when results or drawing options changed.
+                    sig = (state["passes"], limit, show_labels)
+                    if state["sig"] != sig:
+                        with st.spinner("Rendering annotated video..."):
+                            state["video_bytes"] = render_video(
+                                state, names, show_labels, limit
+                            )
+                        state["sig"] = sig
+
+                    if state["video_bytes"]:
+                        st.video(state["video_bytes"])
+
+                    analyzed = len(state["results"])
+                    with_signs = sum(1 for d in state["results"].values() if d)
+                    total_dets = sum(len(d) for d in state["results"].values())
+
+                    cols = st.columns(4)
+                    cols[0].metric("Passes", state["passes"])
+                    cols[1].metric("Frames analysed", analyzed)
+                    cols[2].metric("Frames with a sign", with_signs)
+                    cols[3].metric("Total detections", total_dets)
+                    st.caption(
+                        "Saved frame results are kept between passes; Replay only re-runs "
+                        "frames where no sign was found. The confidence slider applies to "
+                        "future passes only."
+                    )
+
+                    rows = summarize_video_signs(state["results"], names)
+                    if rows:
+                        st.subheader(f"Signs found ({len(rows)} class(es))")
+                        st.dataframe(rows, width="stretch", hide_index=True)
+                    else:
+                        st.info(
+                            "No traffic signs passed the selected detector threshold yet. "
+                            "Lower the confidence slider and press Replay to re-check."
+                        )
 
 with tab_metrics:
     st.subheader("Held-out model performance")
@@ -357,11 +575,11 @@ with tab_metrics:
     with col1:
         matrix = ROOT / "runs" / "cls" / "confusion_matrix.png"
         if matrix.exists():
-            st.image(str(matrix), caption="43 x 43 classifier confusion matrix", use_container_width=True)
+            st.image(str(matrix), caption="43 x 43 classifier confusion matrix", width="stretch")
     with col2:
         curves = ROOT / "runs" / "cls" / "plots" / "training_curves.png"
         if curves.exists():
-            st.image(str(curves), caption="Classifier training curves", use_container_width=True)
+            st.image(str(curves), caption="Classifier training curves", width="stretch")
 
 with tab_about:
     st.subheader("Pipeline")

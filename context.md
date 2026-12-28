@@ -181,10 +181,29 @@ GTSDB held-out test split.
 - image, webcam, and video modes
 - detector confidence control
 - optional labels on the annotated frame
-- detected-sign crop gallery for images and unique video detections
+- detected-sign crop gallery for images
 - sign name, class ID, bounding box, and three confidence values
 - Stage 1, Stage 2, and combined metrics
 - confusion matrix and training curves
+
+### Video workflow (session-memory cache)
+
+- The first pass analyses every frame silently (progress bar only, no
+  per-frame display) and saves per-frame detections in
+  `st.session_state.video_state`, keyed by the upload's SHA-256.
+- An "Analyse every frame" toggle ignores the frame-count slider and
+  processes the whole video (slider is disabled while it is on); frames
+  beyond a previous, smaller limit are queued as new targets.
+- Saved results are rendered into an H.264 mp4 (ffmpeg pipe, OpenCV mp4v
+  fallback) and shown in a native video player; boxes + class name +
+  classifier confidence appear on signs during playback.
+- A **Replay** button re-runs only frames where no sign was found (empty
+  result list); frames that already have detections are never re-analysed.
+  Each retry increments the pass counter and re-renders.
+- Cache invalidation happens only when a different video is uploaded.
+  Confidence slider changes apply to future passes only.
+- Results live in session memory only (lost on browser/server restart).
+  On-disk caching keyed by video hash is a noted future option.
 
 Start it with:
 
@@ -231,7 +250,8 @@ Random-test scripts default to six images/crops.
 - Stage 2 complete: trained, evaluated, resumable.
 - Combined evaluator complete.
 - End-to-end CLI inference complete.
-- Streamlit interface complete.
+- Streamlit interface complete; video mode reworked to cached per-frame
+  results + rendered player + replay of sign-less frames (session memory).
 - Webcam needs a live camera test.
 - A written final report and deeper failure analysis remain.
 - Additional dataset escalation is optional; Stage 1 is already strong.
