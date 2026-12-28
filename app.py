@@ -29,6 +29,9 @@ DET_RESULTS_FILE = ROOT / "runs" / "detect" / "final_results.json"
 CLS_RESULTS_FILE = ROOT / "runs" / "cls" / "results.json"
 COMBINED_RESULTS_FILE = ROOT / "runs" / "combined" / "results.json"
 
+BOX_COLOR = (60, 255, 60)  # BGR, brighter green so boxes read on any scene
+BOX_THICKNESS = 3
+
 
 st.set_page_config(
     page_title="Traffic Sign Intelligence",
@@ -78,7 +81,7 @@ def annotate_frame(
     output = frame.copy()
     for detection in detections:
         x1, y1, x2, y2 = detection["box"]
-        cv2.rectangle(output, (x1, y1), (x2, y2), (40, 200, 40), 2)
+        cv2.rectangle(output, (x1, y1), (x2, y2), BOX_COLOR, BOX_THICKNESS)
         if not show_labels:
             continue
         label = f"{names[detection['class_id']]} {detection['cls_conf']:.2f}"

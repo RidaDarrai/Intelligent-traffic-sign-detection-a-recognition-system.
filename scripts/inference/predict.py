@@ -42,7 +42,8 @@ DEFAULT_DET = ROOT / "runs" / "detect" / "final_B" / "weights" / "best.pt"
 DEFAULT_CLS = ROOT / "runs" / "cls" / "full" / "best.pt"
 CLASS_NAMES_JSON = ROOT / "data" / "gtsrb_cls" / "class_names.json"
 IMGSZ = 1280
-BOX_COLOR = (40, 200, 40)       # BGR
+BOX_COLOR = (60, 255, 60)       # BGR, brighter green so boxes read on any scene
+BOX_THICKNESS = 3
 TEXT_BG = (20, 20, 20)
 
 
@@ -74,7 +75,7 @@ def annotate(frame: np.ndarray, detections: list[dict], names: list[str]) -> np.
     out = frame.copy()
     for d in detections:
         x1, y1, x2, y2 = d["box"]
-        cv2.rectangle(out, (x1, y1), (x2, y2), BOX_COLOR, 2)
+        cv2.rectangle(out, (x1, y1), (x2, y2), BOX_COLOR, BOX_THICKNESS)
         label = f"{names[d['class_id']]} {d['cls_conf']:.2f}"
         (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
         ty = max(y1 - 4, th + 6)
