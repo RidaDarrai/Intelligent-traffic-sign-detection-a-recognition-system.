@@ -30,7 +30,7 @@ CLS_RESULTS_FILE = ROOT / "runs" / "cls" / "results.json"
 COMBINED_RESULTS_FILE = ROOT / "runs" / "combined" / "results.json"
 
 BOX_COLOR = (60, 255, 60)  # BGR, brighter green so boxes read on any scene
-BOX_THICKNESS = 3
+BOX_THICKNESS = 4
 
 
 st.set_page_config(

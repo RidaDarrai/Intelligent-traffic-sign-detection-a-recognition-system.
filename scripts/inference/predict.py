@@ -43,7 +43,7 @@ DEFAULT_CLS = ROOT / "runs" / "cls" / "full" / "best.pt"
 CLASS_NAMES_JSON = ROOT / "data" / "gtsrb_cls" / "class_names.json"
 IMGSZ = 1280
 BOX_COLOR = (60, 255, 60)       # BGR, brighter green so boxes read on any scene
-BOX_THICKNESS = 3
+BOX_THICKNESS = 4
 TEXT_BG = (20, 20, 20)
 
 
