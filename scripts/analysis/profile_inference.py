@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "inference"))
 sys.path.insert(0, str(ROOT / "scripts" / "common"))
 
-from predict import DEFAULT_CLS, DEFAULT_DET, IMGSZ, classify_crops, process_frame  # noqa: E402
+from predict import DEFAULT_CLS, DEFAULT_DET, IMGSZ, classify_crops, process_frame, resolve_weights  # noqa: E402
 from sign_cnn import load_sign_cnn  # noqa: E402
 
 SCENES_DIR = ROOT / "data" / "gtsdb" / "FullIJCNN2013"
@@ -70,7 +70,7 @@ def main() -> None:
     print(f"device: {device.type.upper()} ({name})")
     print(f"frames: {len(frames)}   imgsz: {IMGSZ}   conf: {args.conf}")
 
-    detector = YOLO(str(DEFAULT_DET))
+    detector = YOLO(str(resolve_weights(DEFAULT_DET)))
     classifier = load_sign_cnn(str(DEFAULT_CLS), device)
 
     # 1) warm-up: first call pays one-off CUDA kernel / cudnn setup costs

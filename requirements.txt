@@ -7,3 +7,11 @@ numpy
 matplotlib
 pandas
 scikit-learn
+
+# Optional: only needed to compile the TensorRT engine
+# (scripts/inference/export_engine.py). The app runs fine without it —
+# loaders fall back to the .pt weights when best.engine is absent.
+# tensorrt-cu13
+# nvidia-modelopt
+# onnx
+# onnxruntime-gpu

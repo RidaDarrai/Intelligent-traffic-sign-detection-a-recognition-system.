@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "scripts" / "common"))
 sys.path.insert(0, str(ROOT / "scripts" / "inference"))
 
-from predict import process_frame  # noqa: E402
+from predict import process_frame, resolve_weights  # noqa: E402
 from sign_cnn import load_sign_cnn  # noqa: E402
 
 DET_WEIGHTS = ROOT / "runs" / "detect" / "final_B" / "weights" / "best.pt"
@@ -43,7 +43,7 @@ st.set_page_config(
 @st.cache_resource
 def load_models() -> tuple[YOLO, torch.nn.Module, torch.device, list[str]]:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    detector = YOLO(str(DET_WEIGHTS))
+    detector = YOLO(str(resolve_weights(DET_WEIGHTS)))
     classifier = load_sign_cnn(str(CLS_WEIGHTS), device)
     names_data = json.loads(CLASS_NAMES_FILE.read_text(encoding="utf-8"))
     names = [names_data[str(i)]["name"] for i in range(43)]
