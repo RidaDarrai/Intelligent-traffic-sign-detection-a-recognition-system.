@@ -94,19 +94,25 @@ def process_frame(detector, cls_model, frame: np.ndarray, device,
         return dets
     xyxy = res.boxes.xyxy.cpu().numpy().astype(int)
     det_conf = res.boxes.conf.cpu().numpy()
+    h, w = frame.shape[:2]
+    kept: list[tuple[tuple[int, int, int, int], float]] = []
+    crops: list[np.ndarray] = []
     for (x1, y1, x2, y2), dc in zip(xyxy, det_conf):
-        h, w = frame.shape[:2]
         x1, y1 = max(0, x1), max(0, y1)
         x2, y2 = min(w, x2), min(h, y2)
         if x2 - x1 < 2 or y2 - y1 < 2:
             continue
-        crop = frame[y1:y2, x1:x2]                    # ROI-tight, as trained
-        cls_id, cls_conf = classify_crops(cls_model, [crop], device)[0]
-        dets.append({"box": (x1, y1, x2, y2),
-                     "det_conf": float(dc),
+        kept.append(((x1, y1, x2, y2), float(dc)))
+        crops.append(frame[y1:y2, x1:x2])            # ROI-tight, as trained
+    if not crops:
+        return dets
+    classes = classify_crops(cls_model, crops, device)   # one batched call
+    for (box, dc), (cls_id, cls_conf) in zip(kept, classes):
+        dets.append({"box": box,
+                     "det_conf": dc,
                      "class_id": cls_id,
                      "cls_conf": cls_conf,
-                     "score": float(dc) * cls_conf})
+                     "score": dc * cls_conf})
     dets.sort(key=lambda d: d["score"], reverse=True)
     return dets
 
