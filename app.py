@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "inference"))
 
 from predict import process_frame, resolve_weights  # noqa: E402
 from sign_cnn import load_sign_cnn  # noqa: E402
+from tracking import summarize_tracks, track_detections  # noqa: E402
 
 DET_WEIGHTS = ROOT / "runs" / "detect" / "final_B" / "weights" / "best.pt"
 CLS_WEIGHTS = ROOT / "runs" / "cls" / "full" / "best.pt"
@@ -317,32 +318,6 @@ def render_video(state: dict, names: list[str], show_labels: bool, limit: int) -
     return data
 
 
-def summarize_video_signs(results: dict[int, list[dict]], names: list[str]) -> list[dict]:
-    """Aggregate per-frame detections into one row per sign class."""
-    summary: dict[int, dict] = {}
-    for index in sorted(results):
-        for detection in results[index]:
-            entry = summary.setdefault(
-                detection["class_id"],
-                {"frames": 0, "best": 0.0, "first": index},
-            )
-            entry["frames"] += 1
-            entry["best"] = max(entry["best"], detection["cls_conf"])
-            entry["first"] = min(entry["first"], index)
-    rows = []
-    for class_id, entry in sorted(summary.items(), key=lambda kv: (-kv[1]["frames"], kv[0])):
-        rows.append(
-            {
-                "Sign": names[class_id],
-                "Class ID": class_id,
-                "Frames": entry["frames"],
-                "First frame": entry["first"] + 1,
-                "Best classifier conf": f"{entry['best']:.1%}",
-            }
-        )
-    return rows
-
-
 detector, classifier, device, names = load_models()
 
 st.markdown(
@@ -468,6 +443,7 @@ with tab_run:
                         "key": key,
                         "path": tmp.name,
                         "results": {},   # frame index -> detections ([] = no sign found)
+                        "tracks": [],    # linked sign tracks (recomputed per rerun)
                         "passes": 0,
                         "sig": None,
                         "video_bytes": b"",
@@ -533,6 +509,10 @@ with tab_run:
                     limit = min(limit, state.get("readable", limit))
 
                 if state["passes"] > 0:
+                    # Link detections across frames -> one track per physical sign.
+                    tracks = track_detections(state["results"])
+                    state["tracks"] = tracks
+
                     # Re-render only when results or drawing options changed.
                     sig = (state["passes"], limit, show_labels)
                     if state["sig"] != sig:
@@ -560,10 +540,30 @@ with tab_run:
                         "future passes only."
                     )
 
-                    rows = summarize_video_signs(state["results"], names)
-                    if rows:
-                        st.subheader(f"Signs found ({len(rows)} class(es))")
-                        st.dataframe(rows, width="stretch", hide_index=True)
+                    rows = summarize_tracks(tracks, names)
+                    confirmed = [r for r in rows if r["Status"] == "Confirmed"]
+                    filtered = [r for r in rows if r["Status"] != "Confirmed"]
+                    if confirmed:
+                        st.subheader(
+                            f"Signs found ({len(confirmed)} physical sign(s))"
+                        )
+                        st.dataframe(confirmed, width="stretch", hide_index=True)
+                        if filtered:
+                            with st.expander(
+                                f"{len(filtered)} single-frame sighting(s) hidden "
+                                "(seen in one frame only — likely false positives)"
+                            ):
+                                st.dataframe(filtered, width="stretch", hide_index=True)
+                        st.caption(
+                            "One row per physical sign, linked across frames. "
+                            "Sightings seen in a single frame are hidden by default."
+                        )
+                    elif filtered:
+                        st.info(
+                            f"{len(filtered)} single-frame sighting(s) so far — none "
+                            "has been seen in two frames yet. Lower the confidence "
+                            "slider and press Replay to re-check."
+                        )
                     else:
                         st.info(
                             "No traffic signs passed the selected detector threshold yet. "
