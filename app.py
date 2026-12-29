@@ -78,6 +78,7 @@ def annotate_frame(
     detections: list[dict],
     names: list[str],
     show_labels: bool,
+    show_track_ids: bool = False,
 ) -> np.ndarray:
     output = frame.copy()
     for detection in detections:
@@ -86,6 +87,8 @@ def annotate_frame(
         if not show_labels:
             continue
         label = f"{names[detection['class_id']]} {detection['cls_conf']:.2f}"
+        if show_track_ids and "track_id" in detection:
+            label += f"  #{detection['track_id']}"
         (text_w, text_h), _ = cv2.getTextSize(
             label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1
         )
@@ -240,12 +243,24 @@ def _ffmpeg_exe() -> str | None:
         return None
 
 
-def render_video(state: dict, names: list[str], show_labels: bool, limit: int) -> bytes:
+def render_video(
+    state: dict,
+    names: list[str],
+    show_labels: bool,
+    limit: int,
+    tracks: list[dict] | None = None,
+    include_unconfirmed: bool = False,
+) -> bytes:
     """Draw the saved per-frame results onto the source video -> mp4 bytes.
 
     Frames are piped to ffmpeg (H.264/yuv420p) so browsers can play the
     result; falls back to OpenCV's mp4v writer if ffmpeg is unavailable.
+    Unless include_unconfirmed is set, only confirmed tracks are drawn --
+    single-frame sightings (likely false positives) stay off the video.
     """
+    confirmed_ids = (
+        {t["id"] for t in tracks if t["confirmed"]} if tracks is not None else None
+    )
     cap = cv2.VideoCapture(state["path"])
     fps = cap.get(cv2.CAP_PROP_FPS) or 0
     fps = fps if 1 <= fps <= 240 else 25.0
@@ -294,8 +309,14 @@ def render_video(state: dict, names: list[str], show_labels: bool, limit: int) -
                 break
             ensure_sink(frame)
             detections = state["results"].get(index)
+            if detections and confirmed_ids is not None and not include_unconfirmed:
+                detections = [
+                    d for d in detections if d.get("track_id") in confirmed_ids
+                ]
             annotated = (
-                annotate_frame(frame, detections, names, show_labels)
+                annotate_frame(
+                    frame, detections, names, show_labels, show_track_ids=True
+                )
                 if detections
                 else frame
             )
@@ -425,6 +446,12 @@ with tab_run:
                 disabled=analyse_all,
                 help="Disabled while 'Analyse every frame' is on.",
             )
+            show_unconfirmed = st.checkbox(
+                "Show single-frame detections on video",
+                value=False,
+                help="Draw boxes for sightings seen in only one frame — "
+                     "usually false positives. Hidden by default.",
+            )
 
             if video is not None:
                 data = video.getvalue()
@@ -514,11 +541,12 @@ with tab_run:
                     state["tracks"] = tracks
 
                     # Re-render only when results or drawing options changed.
-                    sig = (state["passes"], limit, show_labels)
+                    sig = (state["passes"], limit, show_labels, show_unconfirmed)
                     if state["sig"] != sig:
                         with st.spinner("Rendering annotated video..."):
                             state["video_bytes"] = render_video(
-                                state, names, show_labels, limit
+                                state, names, show_labels, limit,
+                                tracks, show_unconfirmed,
                             )
                         state["sig"] = sig
 
