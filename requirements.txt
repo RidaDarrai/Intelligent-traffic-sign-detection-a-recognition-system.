@@ -1,6 +1,12 @@
-streamlit>=1.40
+# CPU-only PyTorch wheels: free hosts have no GPU and the CUDA build is several GB.
+# For local GPU use, install the CUDA build of torch/torchvision first
+# (https://pytorch.org/get-started/locally/); it already satisfies these lines.
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+streamlit>=1.50
 opencv-python>=4.10
 torch
+torchvision
 ultralytics>=8.4
 Pillow
 numpy

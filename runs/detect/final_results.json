@@ -1,0 +1,27 @@
+{
+  "tag": "final",
+  "stage_a": {
+    "epoch": 10,
+    "epochs_run": 10,
+    "precision": 0.99427,
+    "recall": 0.98023,
+    "mAP50": 0.99885,
+    "mAP50_95": 0.85124
+  },
+  "stage_b": {
+    "epoch": 77,
+    "epochs_run": 91,
+    "precision": 0.99964,
+    "recall": 1.0,
+    "mAP50": 1.0,
+    "mAP50_95": 0.96501
+  },
+  "best_weights": "C:\\Users\\RidaDARRAI\\Desktop\\Intelligent Traffic Sign Detection and Recognition System\\runs\\detect\\final_B\\weights\\best.pt",
+  "duration_min": 1.9,
+  "test": {
+    "precision": 0.9835,
+    "recall": 0.9945,
+    "mAP50": 0.999,
+    "mAP50_95": 0.9022
+  }
+}

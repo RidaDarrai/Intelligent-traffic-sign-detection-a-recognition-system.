@@ -127,7 +127,17 @@ streamlit run app.py
 ```
 
 Weights: `runs/detect/final_B/weights/best.pt` (stage 1) and
-`runs/cls/full/best.pt` (stage 2).
+`runs/cls/full/best.pt` (stage 2). Both are committed.
+
+`requirements.txt` installs CPU-only PyTorch. For GPU inference, install the
+CUDA build of `torch` and `torchvision` first.
+
+### Deploying to Streamlit Community Cloud
+
+On [share.streamlit.io](https://share.streamlit.io), create an app from this
+repository with `app.py` as the entrypoint and Python 3.13 (Advanced settings).
+`packages.txt` lists the system packages it installs. Inference runs on CPU
+there, so keep videos short.
 
 ## Citations
 
